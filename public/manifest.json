@@ -1,0 +1,18 @@
+{
+  "name": "Sports Tournament",
+  "short_name": "Sports Tournament",
+  "description": "Join daily esports custom room matches, CS tournaments, and earn instant cash rewards on Sports Tournament.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#071328",
+  "theme_color": "#7c3aed",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "/assets/aistudio/1796697632772_091ed60a.png",
+      "sizes": "192x192 512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

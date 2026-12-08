@@ -1,0 +1,199 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net - Deny all by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.email == "amarjeetsingh49136@gmail.com";
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidGameMode(data) {
+      return data.keys().hasAll(['id', 'gameId', 'title', 'image']) &&
+             data.id is string && data.id.size() <= 100 &&
+             data.gameId is string && data.gameId.size() <= 50 &&
+             data.title is string && data.title.size() <= 100 &&
+             data.image is string && data.image.size() <= 2500;
+    }
+
+    function isValidMatchCredential(data) {
+      return data.keys().hasAll(['matchId', 'roomId', 'roomPassword']) &&
+             data.matchId is string && data.matchId.size() <= 128 &&
+             data.roomId is string && data.roomId.size() <= 128 &&
+             data.roomPassword is string && data.roomPassword.size() <= 128;
+    }
+
+    function isValidRegistration(data) {
+      return data.keys().hasAll(['tournamentId', 'userId', 'ign']) &&
+             data.tournamentId is string && data.tournamentId.size() <= 128 &&
+             data.userId is string && data.userId.size() <= 128 &&
+             data.ign is string && data.ign.size() >= 1 && data.ign.size() <= 80;
+    }
+
+    // --- Specific Collection Rules ---
+
+    // Game Modes: Dynamic game mode configurations
+    match /gameModes/{modeId} {
+      allow read, get, list: if isSignedIn();
+      allow create, update: if isAdmin() && isValidGameMode(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // Users: Profiles and wallet information
+    match /users/{userId} {
+      function isValidUser(data) {
+        return data.keys().hasAll(['username', 'email', 'wallet']) &&
+               data.username is string && data.username.size() <= 100 &&
+               data.email is string && data.email.size() <= 200 &&
+               data.wallet is map;
+      }
+      allow get: if isSignedIn();
+      allow list: if isSignedIn(); // Allowed for Leaderboard
+      allow create: if isOwner(userId) && isValidUser(request.resource.data);
+      allow update: if (isOwner(userId) || isAdmin()) && (
+        isAdmin() || (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['username', 'phone', 'wallet', 'stats', 'isKycVerified', 'referralClaimed', 'deviceId', 'ign', 'gameIGNs'])
+        )
+      );
+    }
+
+    // Games: Public list of supported games
+    match /games/{gameId} {
+      allow read, list, get: if true;
+      allow write: if isAdmin();
+    }
+
+    // Game Rules: Detailed rules for game modes
+    match /gameRules/{ruleId} {
+      allow read, list, get: if true;
+      allow write: if isAdmin();
+    }
+
+    // Matches: Public tournament listing (Room ID/Password stored separately in matchCredentials)
+    match /matches/{matchId} {
+      allow read, list, get: if true;
+      allow create: if isAdmin();
+      allow delete: if isAdmin();
+      allow update: if isSignedIn() && (
+        isAdmin() ||
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['players', 'playersCount'])
+      );
+    }
+
+    // Protected Match Room Credentials: Accessible only to Admin and Verified Paid Participants
+    match /matchCredentials/{matchId} {
+      allow get: if isAdmin() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/registrations/$(matchId + '_' + request.auth.uid)) &&
+        get(/databases/$(database)/documents/registrations/$(matchId + '_' + request.auth.uid)).data.paymentStatus == 'paid'
+      );
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidMatchCredential(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // Registrations: Player entries into matches (Users cannot self-approve manual payments)
+    match /registrations/{registrationId} {
+      allow get: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() &&
+        request.resource.data.userId == request.auth.uid &&
+        isValidRegistration(request.resource.data) &&
+        (
+          isAdmin() ||
+          request.resource.data.paymentStatus == 'pending' ||
+          request.resource.data.paymentGateway == 'wallet'
+        );
+      allow update: if isAdmin() || (
+        isOwner(resource.data.userId) &&
+        request.resource.data.userId == resource.data.userId &&
+        (
+          request.resource.data.paymentStatus == 'pending' ||
+          (
+            request.resource.data.paymentStatus == resource.data.paymentStatus &&
+            request.resource.data.status == resource.data.status
+          )
+        )
+      );
+      allow delete: if isAdmin();
+    }
+
+    // Transactions: Financial audit trail (Immutable)
+    match /transactions/{transactionId} {
+      allow get: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      // Allowed for Leaderboard and personal view
+      allow list: if isSignedIn() && (
+        isAdmin() || 
+        resource.data.userId == request.auth.uid || 
+        resource.data.type == 'win'
+      );
+      allow create: if isSignedIn() && (
+        isAdmin() || (
+          request.resource.data.userId == request.auth.uid &&
+          (
+            request.resource.data.status == 'pending' ||
+            (request.resource.data.type == 'entry' && request.resource.data.gateway == 'wallet')
+          )
+        )
+      );
+      allow update: if isAdmin();
+      allow delete: if false;
+    }
+
+    // App Settings: Global configs
+    match /appSettings/{settingId} {
+      allow read, get, list: if true;
+      allow write: if isAdmin();
+    }
+
+    // Banners: Promotional banners
+    match /banners/{bannerId} {
+      allow read, get, list: if true;
+      allow write: if isAdmin();
+    }
+
+    // Match Results: Declared winners and scores
+    match /matchResults/{matchId} {
+      allow read, list, get: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    // Payment Settings: Gateway configurations
+    match /paymentSettings/{gatewayId} {
+      allow read, get, list: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    // Notifications: Push alerts & broadcast messages
+    match /notifications/{notificationId} {
+      allow read, get, list: if isSignedIn();
+      allow write: if isAdmin() || (isSignedIn() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readBy']));
+    }
+
+    // Legacy/Mirror support for tournaments
+    match /tournaments/{tournamentId} {
+      allow read, list, get: if true;
+      allow write: if isAdmin();
+    }
+
+    // Meta/Counters
+    match /meta/counters {
+      allow read, get, write: if isAdmin();
+    }
+  }
+}

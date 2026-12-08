@@ -1,0 +1,10 @@
+{
+  "projectId": "sports-tornament",
+  "appId": "1:751224833603:web:384011a45e476b2dc376f6",
+  "apiKey": "AIzaSyBbJdCqgIiivuUC1AMqGwHfyGLioS-879U",
+  "authDomain": "sports-tornament.firebaseapp.com",
+  "firestoreDatabaseId": "(default)",
+  "storageBucket": "sports-tornament.firebasestorage.app",
+  "messagingSenderId": "751224833603",
+  "measurementId": "G-X8G0BBYQDH"
+}
